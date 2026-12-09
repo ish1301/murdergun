@@ -175,8 +175,8 @@ function paintShapeIcon(surface, shape) {
   const icon = surface.getContext("2d");
   icon.setTransform(dpr, 0, 0, dpr, 0, 0);
   icon.translate(w / 2, h / 2);
-  icon.rotate(-0.7);
-  drawShape(icon, shape, 16, lookHex());
+  icon.rotate(-0.6);
+  drawShape(icon, shape, 13, lookHex());
 }
 
 function renderLook(parent) {
@@ -725,80 +725,217 @@ function updateJuice(dt) {
   if (shake > 0) shake = Math.max(0, shake - dt * 36);
 }
 
-function drawShape(context, shape, radius, color) {
-  context.beginPath();
-  if (shape === "diamond") {
-    context.moveTo(radius, 0);
-    context.lineTo(0, radius * 0.78);
-    context.lineTo(-radius * 0.85, 0);
-    context.lineTo(0, -radius * 0.78);
-  } else if (shape === "arrow") {
-    context.moveTo(radius, 0);
-    context.lineTo(-radius * 0.55, radius * 0.72);
-    context.lineTo(-radius * 0.15, 0);
-    context.lineTo(-radius * 0.55, -radius * 0.72);
-  } else {
-    context.moveTo(radius, 0);
-    context.lineTo(-radius * 0.82, radius * 0.7);
-    context.lineTo(-radius * 0.82, -radius * 0.7);
+function shadeHex(hex, amount) {
+  const value = parseInt(hex.slice(1), 16);
+  const mix = (channel) => Math.max(0, Math.min(255, channel + amount));
+  const r = mix((value >> 16) & 255);
+  const g = mix((value >> 8) & 255);
+  const b = mix(value & 255);
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+function mirrorHull(points) {
+  const lower = [];
+  for (let i = points.length - 1; i >= 0; i -= 1) {
+    const [x, y] = points[i];
+    if (y !== 0) lower.push([x, -y]);
   }
+  return points.concat(lower);
+}
+
+function traceHull(context, radius, points) {
+  context.beginPath();
+  points.forEach(([x, y], index) => {
+    const px = x * radius;
+    const py = y * radius;
+    if (index === 0) context.moveTo(px, py);
+    else context.lineTo(px, py);
+  });
   context.closePath();
-  context.fillStyle = color;
+}
+
+function drawNozzles(context, radius, nozzles, thrusting) {
+  nozzles.forEach(([nx, ny]) => {
+    const x = nx * radius;
+    const y = ny * radius;
+    const length = (thrusting ? 0.62 + Math.random() * 0.4 : 0.2) * radius;
+    const flame = context.createLinearGradient(x, y, x - length, y);
+    flame.addColorStop(0, "#fff4c8");
+    flame.addColorStop(0.4, thrusting ? "#ff8a2a" : "#7ec8ff");
+    flame.addColorStop(1, "rgba(255, 90, 20, 0)");
+    context.save();
+    context.globalAlpha = thrusting ? 0.95 : 0.5;
+    context.fillStyle = flame;
+    context.beginPath();
+    context.moveTo(x, y - radius * 0.045);
+    context.lineTo(x - length, y);
+    context.lineTo(x, y + radius * 0.045);
+    context.closePath();
+    context.fill();
+    context.restore();
+    context.fillStyle = "#141820";
+    context.fillRect(x - radius * 0.02, y - radius * 0.07, radius * 0.16, radius * 0.14);
+  });
+}
+
+function drawCockpit(context, x, rx, ry) {
+  context.fillStyle = "rgba(186, 226, 255, 0.92)";
+  context.beginPath();
+  context.ellipse(x, 0, rx, ry, 0, 0, Math.PI * 2);
   context.fill();
-  context.lineWidth = 2;
-  context.strokeStyle = "rgba(0,0,0,0.45)";
+  context.strokeStyle = "rgba(8, 16, 24, 0.55)";
+  context.lineWidth = 1;
   context.stroke();
+  context.fillStyle = "rgba(255,255,255,0.75)";
+  context.beginPath();
+  context.ellipse(x - rx * 0.28, -ry * 0.28, rx * 0.32, ry * 0.26, -0.5, 0, Math.PI * 2);
+  context.fill();
+}
+
+function drawShip(context, radius, color, upper, nozzles, cockpit, thrusting) {
+  const hull = mirrorHull(upper);
+  drawNozzles(context, radius, nozzles, thrusting);
+  traceHull(context, radius, hull);
+  const gradient = context.createLinearGradient(radius, -radius * 0.9, -radius * 0.4, radius * 0.9);
+  gradient.addColorStop(0, shadeHex(color, 78));
+  gradient.addColorStop(0.42, color);
+  gradient.addColorStop(1, shadeHex(color, -62));
+  context.fillStyle = gradient;
+  context.fill();
+  context.lineWidth = 1.5;
+  context.strokeStyle = "rgba(0,0,0,0.55)";
+  context.stroke();
+  context.strokeStyle = "rgba(255,255,255,0.22)";
+  context.lineWidth = 1;
+  context.beginPath();
+  context.moveTo(upper[0][0] * radius * 0.92, 0);
+  context.lineTo(upper[upper.length - 1][0] * radius * 0.7, 0);
+  context.stroke();
+  drawCockpit(context, cockpit[0] * radius, cockpit[1] * radius, cockpit[2] * radius);
+}
+
+function shipIsThrusting() {
+  return ["w", "a", "s", "d", "arrowup", "arrowleft", "arrowdown", "arrowright"].some((key) => keys.has(key));
+}
+
+function drawShape(context, shape, radius, color) {
+  const thrusting = shipIsThrusting();
+  if (shape === "diamond") {
+    drawShip(
+      context,
+      radius,
+      color,
+      [[1.02, 0], [0.38, -0.34], [-0.22, -0.72], [-0.92, -0.3], [-0.64, 0]],
+      [[-0.72, -0.12], [-0.72, 0.12]],
+      [0.12, 0.22, 0.13],
+      thrusting,
+    );
+  } else if (shape === "arrow") {
+    drawShip(
+      context,
+      radius,
+      color,
+      [[1.22, 0], [0.42, -0.16], [0.02, -0.4], [-0.32, -0.2], [-0.48, -0.5], [-0.98, -0.16], [-0.64, 0]],
+      [[-0.78, 0]],
+      [0.46, 0.14, 0.08],
+      thrusting,
+    );
+  } else {
+    drawShip(
+      context,
+      radius,
+      color,
+      [[1.12, 0], [0.58, -0.22], [0.08, -0.7], [-0.42, -0.76], [-0.88, -0.3], [-1.08, -0.16], [-0.76, 0]],
+      [[-0.92, -0.16], [-0.92, 0.16]],
+      [0.36, 0.18, 0.1],
+      thrusting,
+    );
+  }
+}
+
+function paintEnemy(context, npc, visual) {
+  const color = npc.flash > 0 ? "#f4f7fb" : npc.color;
+  const dashing = npc.type === "dasher" && npc.dashing > 0;
+  if (npc.type === "dasher") {
+    drawShip(
+      context,
+      visual,
+      color,
+      [[1.28, 0], [0.4, -0.1], [-0.05, -0.34], [-0.62, -0.12], [-0.82, 0]],
+      [[-0.68, 0]],
+      [0.42, 0.11, 0.06],
+      dashing,
+    );
+  } else if (npc.type === "brute") {
+    drawShip(
+      context,
+      visual,
+      color,
+      [[0.78, 0], [0.48, -0.42], [-0.2, -0.7], [-0.72, -0.58], [-0.98, -0.26], [-0.68, 0]],
+      [[-0.8, -0.22], [-0.8, 0.22]],
+      [0.22, 0.14, 0.1],
+      false,
+    );
+    context.fillStyle = npc.flash > 0 ? "#f4f7fb" : shadeHex(npc.color, -48);
+    context.fillRect(-visual * 0.15, -visual * 0.58, visual * 0.34, visual * 0.14);
+    context.fillRect(-visual * 0.15, visual * 0.44, visual * 0.34, visual * 0.14);
+  } else if (npc.type === "gunner") {
+    drawShip(
+      context,
+      visual,
+      color,
+      [[0.62, 0], [0.4, -0.24], [-0.18, -0.5], [-0.78, -0.28], [-0.55, 0]],
+      [[-0.58, -0.12], [-0.58, 0.12]],
+      [0.02, 0.13, 0.09],
+      true,
+    );
+    context.fillStyle = npc.flash > 0 ? "#f4f7fb" : "#d7e7f2";
+    context.fillRect(visual * 0.28, -visual * 0.055, visual * 0.78, visual * 0.11);
+    context.fillStyle = npc.flash > 0 ? "#f4f7fb" : "#243040";
+    context.fillRect(visual * 0.98, -visual * 0.09, visual * 0.12, visual * 0.18);
+  } else {
+    drawShip(
+      context,
+      visual,
+      color,
+      [[1.02, 0], [0.42, -0.26], [-0.12, -0.64], [-0.72, -0.32], [-0.98, -0.16], [-0.7, 0]],
+      [[-0.8, -0.14], [-0.8, 0.14]],
+      [0.24, 0.16, 0.1],
+      true,
+    );
+  }
 }
 
 function drawNpc(npc) {
   const angle = Math.atan2(player.y - npc.y, player.x - npc.x);
+  const visual = npc.r * (npc.type === "brute" ? 1.2 : 1.45);
   ctx.save();
   ctx.translate(npc.x, npc.y);
+  ctx.fillStyle = "rgba(0,0,0,0.28)";
+  ctx.beginPath();
+  ctx.ellipse(0, visual * 0.62, visual * 0.62, visual * 0.2, 0, 0, Math.PI * 2);
+  ctx.fill();
   if (npc.type === "dasher" && npc.dashing > 0) {
     ctx.save();
-    ctx.globalAlpha = 0.35;
-    ctx.translate(-npc.dvx * 0.04, -npc.dvy * 0.04);
+    ctx.globalAlpha = 0.3;
+    ctx.translate(-npc.dvx * 0.05, -npc.dvy * 0.05);
     ctx.rotate(angle);
-    traceNpc(npc);
-    ctx.fillStyle = npc.color;
-    ctx.fill();
+    paintEnemy(ctx, npc, visual);
     ctx.restore();
   }
-  if (npc.type !== "brute") ctx.rotate(angle);
-  traceNpc(npc);
-  ctx.fillStyle = npc.flash > 0 ? "#fff" : npc.color;
-  ctx.fill();
-  ctx.lineWidth = 2;
-  ctx.strokeStyle = "rgba(0,0,0,0.35)";
-  ctx.stroke();
-  if (npc.type === "gunner") {
-    ctx.fillStyle = npc.flash > 0 ? "#fff" : "#d7f4ff";
-    ctx.fillRect(4, -3, npc.r, 6);
-  }
+  ctx.rotate(angle);
+  paintEnemy(ctx, npc, visual);
   ctx.restore();
 
   if (npc.hp < npc.maxHp) {
-    const width = npc.r * 2;
+    const width = visual * 1.5;
     const x = npc.x - width / 2;
-    const y = npc.y - npc.r - 10;
+    const y = npc.y - visual * 0.85 - 8;
     ctx.fillStyle = "rgba(0,0,0,0.45)";
     ctx.fillRect(x, y, width, 4);
     ctx.fillStyle = npc.color;
     ctx.fillRect(x, y, width * Math.max(0, npc.hp / npc.maxHp), 4);
   }
-}
-
-function traceNpc(npc) {
-  ctx.beginPath();
-  if (npc.type === "drifter") ctx.arc(0, 0, npc.r, 0, Math.PI * 2);
-  else if (npc.type === "dasher") {
-    ctx.moveTo(npc.r + 2, 0);
-    ctx.lineTo(-npc.r, npc.r * 0.58);
-    ctx.lineTo(-npc.r * 0.3, 0);
-    ctx.lineTo(-npc.r, -npc.r * 0.58);
-    ctx.closePath();
-  } else if (npc.type === "brute") ctx.rect(-npc.r, -npc.r * 0.78, npc.r * 2, npc.r * 1.56);
-  else ctx.arc(-3, 0, npc.r * 0.72, 0, Math.PI * 2);
 }
 
 function drawDrops() {
@@ -829,19 +966,21 @@ function drawDrops() {
 function drawPlayer() {
   ctx.save();
   ctx.translate(player.x, player.y);
+  const visual = player.r * 1.85;
   ctx.fillStyle = "rgba(0,0,0,0.3)";
   ctx.beginPath();
-  ctx.ellipse(0, player.r * 0.8, player.r * 0.85, player.r * 0.32, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, visual * 0.72, visual * 0.7, visual * 0.22, 0, 0, Math.PI * 2);
   ctx.fill();
   if (player.hurt > 0) ctx.globalAlpha = Math.sin(performance.now() / 40) > 0 ? 0.4 : 1;
   ctx.rotate(player.angle);
-  drawShape(ctx, look.shape, player.r, lookHex());
+  drawShape(ctx, look.shape, visual, lookHex());
   if (player.muzzle > 0) {
+    const nose = player.r * 1.2;
     ctx.fillStyle = "#fff4cc";
     ctx.beginPath();
-    ctx.moveTo(player.r + 2, 0);
-    ctx.lineTo(player.r + 16, 5);
-    ctx.lineTo(player.r + 16, -5);
+    ctx.moveTo(nose, 0);
+    ctx.lineTo(nose + 11, 3.5);
+    ctx.lineTo(nose + 11, -3.5);
     ctx.fill();
   }
   ctx.restore();
@@ -912,7 +1051,7 @@ function draw() {
   if (mode === "menu") {
     ctx.fillStyle = "rgba(237,241,247,0.75)";
     ctx.font = '600 13px "Avenir Next", "Segoe UI", sans-serif';
-    ctx.fillText("You", player.x, player.y + player.r + 28);
+    ctx.fillText("You", player.x, player.y + player.r * 1.85 + 18);
   }
 
   ctx.restore();
