@@ -22,6 +22,12 @@ const GUNS = [
   { id: "minigun", name: "Minigun", kills: 48, damage: 6, rate: 20, speed: 780, life: 0.64, pellets: 1, spread: 0.16, radius: 2.8 },
 ];
 
+const POWERS = [
+  { id: "blink", name: "Blink", key: " ", label: "Space", kills: 10, cooldown: 2.4, color: "#5ee7ff" },
+  { id: "nova", name: "Nova", key: "q", label: "Q", kills: 22, cooldown: 6.5, color: "#c9a6ff" },
+  { id: "aegis", name: "Aegis", key: "f", label: "F", kills: 36, cooldown: 8, color: "#7dffc3" },
+];
+
 const NPC_TYPES = {
   drifter: { hp: 30, speed: 78, radius: 16, points: 10, touch: 12, color: "#e85d4c" },
   dasher: { hp: 20, speed: 72, dash: 330, dashTime: 0.28, dashEvery: 1.45, radius: 13, points: 20, touch: 10, color: "#f0b429" },
@@ -52,7 +58,7 @@ const endPoints = document.getElementById("end-points");
 const world = { w: window.innerWidth, h: window.innerHeight };
 const keys = new Set();
 const mouse = { x: world.w / 2, y: world.h / 2, down: false };
-const player = { x: 0, y: 0, r: 15, angle: 0, speed: 270, hp: 100, maxHp: 100, cooldown: 0, hurt: 0, muzzle: 0 };
+const player = { x: 0, y: 0, r: 15, angle: 0, speed: 270, hp: 100, maxHp: 100, cooldown: 0, hurt: 0, muzzle: 0, blink: 0, bvx: 0, bvy: 0, shield: 0 };
 
 let mode = "menu";
 let look = loadLook();
@@ -61,6 +67,8 @@ let kills = 0;
 let wave = 1;
 let banner = null;
 let owned = { pistol: true };
+let ownedPowers = {};
+let powerCd = { blink: 0, nova: 0, aegis: 0 };
 let equipped = "pistol";
 let npcs = [];
 let drops = [];
@@ -155,12 +163,22 @@ function updateHud() {
 
 function renderHotkeys() {
   hotkeys.replaceChildren();
-  GUNS.forEach((gun, index) => {
+  POWERS.forEach((power) => {
     const el = document.createElement("div");
-    const has = !!owned[gun.id];
-    el.className = "key" + (has ? " on" : "") + (equipped === gun.id ? " equipped" : "");
-    el.textContent = `${index + 1} ${gun.name}`;
+    el.className = "key power";
+    el.dataset.power = power.id;
+    el.textContent = `${power.label} ${power.name}`;
     hotkeys.append(el);
+  });
+  paintPowerKeys();
+}
+
+function paintPowerKeys() {
+  hotkeys.querySelectorAll("[data-power]").forEach((el) => {
+    const id = el.dataset.power;
+    const have = !!ownedPowers[id];
+    const ready = have && powerCd[id] <= 0;
+    el.className = "key power" + (have ? " on" : "") + (ready ? " ready" : "");
   });
 }
 
@@ -301,10 +319,14 @@ function startRun() {
   wave = 1;
   banner = null;
   owned = { pistol: true };
+  ownedPowers = {};
+  powerCd = { blink: 0, nova: 0, aegis: 0 };
   equipped = "pistol";
   player.hp = player.maxHp;
   player.hurt = 0;
   player.cooldown = 0;
+  player.blink = 0;
+  player.shield = 0;
   npcs = [];
   drops = [];
   bullets = [];
@@ -357,20 +379,40 @@ function farPoint() {
   };
 }
 
-function unlockFromKills() {
-  GUNS.forEach((gun) => {
-    const alreadyDropped = drops.some((drop) => drop.id === gun.id);
-    if (kills < gun.kills || owned[gun.id] || alreadyDropped) return;
-    const spot = farPoint();
-    drops.push({ id: gun.id, name: gun.name, x: spot.x, y: spot.y, r: 20, bob: Math.random() * Math.PI * 2 });
-    announce(`${gun.name} dropped`);
-    tone(740, 0.16, "sine", 0.045);
+function dropPickup(item, kind) {
+  const have = kind === "power" ? ownedPowers[item.id] : owned[item.id];
+  const alreadyDropped = drops.some((drop) => drop.id === item.id);
+  if (kills < item.kills || have || alreadyDropped) return;
+  const spot = farPoint();
+  drops.push({
+    id: item.id,
+    name: item.name,
+    kind,
+    color: item.color,
+    x: spot.x,
+    y: spot.y,
+    r: 20,
+    bob: Math.random() * Math.PI * 2,
   });
+  announce(`${item.name} dropped`);
+  tone(kind === "power" ? 620 : 740, 0.16, "sine", 0.045);
+}
+
+function unlockFromKills() {
+  GUNS.forEach((gun) => dropPickup(gun, "gun"));
+  POWERS.forEach((power) => dropPickup(power, "power"));
 }
 
 function collectDrops() {
   drops = drops.filter((drop) => {
     if (Math.hypot(drop.x - player.x, drop.y - player.y) > player.r + drop.r) return true;
+    if (drop.kind === "power") {
+      ownedPowers[drop.id] = true;
+      announce(drop.name);
+      tone(520, 0.16, "triangle", 0.05);
+      renderHotkeys();
+      return false;
+    }
     owned[drop.id] = true;
     equipped = drop.id;
     announce(drop.name);
@@ -516,8 +558,100 @@ function burst(x, y, color) {
   }
 }
 
+function rewardKill(npc) {
+  if (npc.scored || npc.hp > 0) return;
+  npc.scored = true;
+  kills += 1;
+  points += npc.points;
+  floaters.push({ x: npc.x, y: npc.y - 8, text: `+${npc.points}`, life: 0.8 });
+  burst(npc.x, npc.y, npc.color);
+  tone(620, 0.08, "sine", 0.03);
+  unlockFromKills();
+  updateHud();
+}
+
+function moveAxes() {
+  let mx = 0;
+  let my = 0;
+  if (keys.has("a") || keys.has("arrowleft")) mx -= 1;
+  if (keys.has("d") || keys.has("arrowright")) mx += 1;
+  if (keys.has("w") || keys.has("arrowup")) my -= 1;
+  if (keys.has("s") || keys.has("arrowdown")) my += 1;
+  return { mx, my };
+}
+
+function castBlink() {
+  let { mx, my } = moveAxes();
+  if (!mx && !my) {
+    mx = Math.cos(player.angle);
+    my = Math.sin(player.angle);
+  }
+  const len = Math.hypot(mx, my) || 1;
+  player.blink = 0.16;
+  player.bvx = (mx / len) * 1100;
+  player.bvy = (my / len) * 1100;
+  tone(880, 0.08, "square", 0.03);
+}
+
+function castNova() {
+  const radius = 168;
+  npcs.forEach((npc) => {
+    if (npc.hp <= 0) return;
+    const dx = npc.x - player.x;
+    const dy = npc.y - player.y;
+    const dist = Math.hypot(dx, dy) || 1;
+    if (dist > radius + npc.r) return;
+    const push = 96 * (1 - dist / (radius + npc.r));
+    npc.x += (dx / dist) * push;
+    npc.y += (dy / dist) * push;
+    clampEntity(npc);
+    npc.hp -= 32;
+    npc.flash = 0.1;
+    rewardKill(npc);
+  });
+  for (let i = 0; i < 18; i += 1) {
+    const angle = (i / 18) * Math.PI * 2;
+    particles.push({
+      x: player.x + Math.cos(angle) * 18,
+      y: player.y + Math.sin(angle) * 18,
+      vx: Math.cos(angle) * 460,
+      vy: Math.sin(angle) * 460,
+      life: 0.28,
+      max: 0.28,
+      color: "#c9a6ff",
+      r: 3,
+    });
+  }
+  shake = 6;
+  tone(90, 0.18, "sawtooth", 0.05);
+}
+
+function castAegis() {
+  player.shield = 1.2;
+  burst(player.x, player.y, "#7dffc3");
+  tone(660, 0.12, "sine", 0.04);
+}
+
+function tryPower(id) {
+  if (mode !== "playing" || !ownedPowers[id] || powerCd[id] > 0) return;
+  const power = POWERS.find((item) => item.id === id);
+  powerCd[id] = power.cooldown;
+  if (id === "blink") castBlink();
+  else if (id === "nova") castNova();
+  else castAegis();
+  paintPowerKeys();
+}
+
 function hurt(amount, px, py) {
-  if (player.hurt > 0 || mode !== "playing") return;
+  if (mode !== "playing" || player.blink > 0) return;
+  if (player.shield > 0) {
+    if (player.hurt <= 0) {
+      player.hurt = 0.28;
+      tone(900, 0.05, "sine", 0.02);
+    }
+    return;
+  }
+  if (player.hurt > 0) return;
   player.hp = Math.max(0, player.hp - amount);
   player.hurt = 0.72;
   shake = 9;
@@ -603,18 +737,32 @@ function updateNpc(npc, dt) {
 }
 
 function updatePlaying(dt) {
-  let mx = 0;
-  let my = 0;
-  if (keys.has("a") || keys.has("arrowleft")) mx -= 1;
-  if (keys.has("d") || keys.has("arrowright")) mx += 1;
-  if (keys.has("w") || keys.has("arrowup")) my -= 1;
-  if (keys.has("s") || keys.has("arrowdown")) my += 1;
-  if (mx || my) {
+  POWERS.forEach((power) => {
+    powerCd[power.id] = Math.max(0, powerCd[power.id] - dt);
+  });
+  player.shield = Math.max(0, player.shield - dt);
+  const { mx, my } = moveAxes();
+  if (player.blink > 0) {
+    player.x += player.bvx * dt;
+    player.y += player.bvy * dt;
+    player.blink -= dt;
+    particles.push({
+      x: player.x,
+      y: player.y,
+      vx: 0,
+      vy: 0,
+      life: 0.18,
+      max: 0.18,
+      color: "#5ee7ff",
+      r: 4,
+    });
+  } else if (mx || my) {
     const len = Math.hypot(mx, my);
     player.x += (mx / len) * player.speed * dt;
     player.y += (my / len) * player.speed * dt;
   }
   clampEntity(player);
+  paintPowerKeys();
   collectDrops();
   player.cooldown = Math.max(0, player.cooldown - dt);
   player.hurt = Math.max(0, player.hurt - dt);
@@ -653,16 +801,7 @@ function updatePlaying(dt) {
         npc.flash = 0.08;
         bullet.dead = true;
         tone(240, 0.04, "triangle", 0.02);
-        if (npc.hp <= 0 && !npc.scored) {
-          npc.scored = true;
-          kills += 1;
-          points += npc.points;
-          floaters.push({ x: npc.x, y: npc.y - 8, text: `+${npc.points}`, life: 0.8 });
-          burst(npc.x, npc.y, npc.color);
-          tone(620, 0.08, "sine", 0.03);
-          unlockFromKills();
-          updateHud();
-        }
+        if (npc.hp <= 0) rewardKill(npc);
         break;
       }
     }
@@ -938,29 +1077,80 @@ function drawNpc(npc) {
   }
 }
 
+function drawPowerGlyph(drop) {
+  ctx.strokeStyle = drop.color;
+  ctx.fillStyle = drop.color;
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  if (drop.id === "blink") {
+    ctx.beginPath();
+    ctx.moveTo(-8, -7);
+    ctx.lineTo(2, 0);
+    ctx.lineTo(-8, 7);
+    ctx.moveTo(-1, -7);
+    ctx.lineTo(9, 0);
+    ctx.lineTo(-1, 7);
+    ctx.stroke();
+  } else if (drop.id === "nova") {
+    for (let i = 0; i < 8; i += 1) {
+      const angle = (i / 8) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(Math.cos(angle) * 3, Math.sin(angle) * 3);
+      ctx.lineTo(Math.cos(angle) * 11, Math.sin(angle) * 11);
+      ctx.stroke();
+    }
+  } else {
+    ctx.beginPath();
+    ctx.arc(0, 0, 9, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+}
+
 function drawDrops() {
   drops.forEach((drop) => {
     const pulse = 1 + Math.sin(drop.bob) * 0.12;
+    const power = drop.kind === "power";
+    const color = power ? drop.color : "#ffe14a";
     ctx.save();
     ctx.translate(drop.x, drop.y);
-    ctx.strokeStyle = "rgba(255, 225, 74, 0.9)";
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.9;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(0, 0, 26 * pulse, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.fillStyle = "#ffe14a";
-    ctx.beginPath();
-    ctx.moveTo(11, 0);
-    ctx.lineTo(-7, 8);
-    ctx.lineTo(-7, -8);
-    ctx.closePath();
-    ctx.fill();
+    ctx.globalAlpha = 1;
+    if (power) drawPowerGlyph(drop);
+    else {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(11, 0);
+      ctx.lineTo(-7, 8);
+      ctx.lineTo(-7, -8);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
-    ctx.fillStyle = "#ffe14a";
+    ctx.fillStyle = color;
     ctx.font = '700 14px "Avenir Next", "Segoe UI", sans-serif';
     ctx.textAlign = "center";
     ctx.fillText(drop.name, drop.x, drop.y - 36);
   });
+}
+
+function drawShield() {
+  if (player.shield <= 0 || mode !== "playing") return;
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.fillStyle = "rgba(125, 255, 195, 0.14)";
+  ctx.strokeStyle = "rgba(125, 255, 195, 0.9)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, player.r * 2.55, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
 }
 
 function drawPlayer() {
@@ -1038,6 +1228,7 @@ function draw() {
   npcs.forEach(drawNpc);
   drawDrops();
   drawPlayer();
+  drawShield();
 
   ctx.fillStyle = "#f4f7fb";
   ctx.font = '700 16px "Avenir Next", "Segoe UI", sans-serif';
@@ -1111,6 +1302,10 @@ window.addEventListener("keydown", (event) => {
   keys.add(event.key.toLowerCase());
   unlockAudio();
   if (!event.repeat && mode === "playing" && event.key >= "1" && event.key <= "5") equipByKey(event.key);
+  if (!event.repeat && mode === "playing") {
+    const power = POWERS.find((item) => item.key === event.key.toLowerCase());
+    if (power) tryPower(power.id);
+  }
   if (!event.repeat && event.key === "Enter") {
     if (mode === "menu") startRun();
     else if (mode === "gameover") showMenu();

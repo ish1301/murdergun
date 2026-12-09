@@ -100,7 +100,10 @@ body[data-mode="countdown"] canvas { cursor: crosshair; }
   bottom: 18px;
   transform: translateX(-50%);
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 8px;
+  max-width: calc(100vw - 24px);
   pointer-events: none;
 }
 
@@ -120,6 +123,11 @@ body[data-mode="countdown"] canvas { cursor: crosshair; }
 .key.equipped {
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.key.power.ready {
+  border-color: rgba(94, 231, 255, 0.85);
+  color: #d7f6ff;
 }
 
 #countdown {

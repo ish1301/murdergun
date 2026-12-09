@@ -1,6 +1,6 @@
 # Murdergun
 
-Top-down arena shooter. Waves keep coming. Better guns drop in the arena, and you have to walk over them to pick them up.
+Top-down arena shooter. Waves keep coming. Better guns and powers drop in the arena, and you have to walk over them to pick them up.
 
 Play it at [murdergun.quizprint.ca](http://murdergun.quizprint.ca/).
 
@@ -8,9 +8,7 @@ Play it at [murdergun.quizprint.ca](http://murdergun.quizprint.ca/).
 
 WASD moves. The mouse aims. Hold click to shoot. Keys 1–5 swap guns you already picked up.
 
-You start with the pistol. Each later gun appears somewhere in the arena once your kill count reaches its mark. Health does not refill between waves. Contact with an enemy hurts you, with a short grace period so a pile does not end the run instantly. Gunners also shoot back.
-
-Your ship color and shape are cosmetic. Pick them on the menu. The choice is saved in this browser.
+You start with the pistol. Each later gun, and each power, appears somewhere in the arena once your kill count reaches its mark. Health does not refill between waves. Contact with an enemy hurts you, with a short grace period so a pile does not end the run instantly. Gunners also shoot back.
 
 | Gun | Kills to drop | What it does |
 | --- | --- | --- |
@@ -19,6 +17,14 @@ Your ship color and shape are cosmetic. Pick them on the menu. The choice is sav
 | Shotgun | 16 | Five-pellet blast, short range |
 | Rifle | 30 | Slow, heavy shots |
 | Minigun | 48 | Very fast, light shots |
+
+| Power | Kills to drop | Key | What it does |
+| --- | --- | --- | --- |
+| Blink | 10 | Space | A short dash that ignores hits |
+| Nova | 22 | Q | A blast that damages and shoves nearby enemies |
+| Aegis | 36 | F | A brief shield |
+
+Your ship color and shape are cosmetic. Pick them on the menu. The choice is saved in this browser.
 
 | Enemy | Shows up | Notes |
 | --- | --- | --- |
