@@ -63,6 +63,7 @@ let banner = null;
 let owned = { pistol: true };
 let equipped = "pistol";
 let npcs = [];
+let drops = [];
 let bullets = [];
 let particles = [];
 let floaters = [];
@@ -285,6 +286,7 @@ function showOnly(panel) {
 function showMenu() {
   setMode("menu");
   npcs = [];
+  drops = [];
   bullets = [];
   particles = [];
   floaters = [];
@@ -304,6 +306,7 @@ function startRun() {
   player.hurt = 0;
   player.cooldown = 0;
   npcs = [];
+  drops = [];
   bullets = [];
   particles = [];
   floaters = [];
@@ -339,26 +342,50 @@ function announce(text) {
   banner = { text, life: 1.5 };
 }
 
+function farPoint() {
+  const minDist = Math.min(360, Math.max(200, Math.hypot(world.w, world.h) * 0.32));
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const x = 64 + Math.random() * (world.w - 128);
+    const y = 64 + Math.random() * (world.h - 128);
+    const clearOfPlayer = Math.hypot(x - player.x, y - player.y) >= minDist;
+    const clearOfDrops = drops.every((drop) => Math.hypot(x - drop.x, y - drop.y) > 80);
+    if (clearOfPlayer && clearOfDrops) return { x, y };
+  }
+  return {
+    x: Math.max(64, Math.min(world.w - 64, world.w - player.x)),
+    y: Math.max(64, Math.min(world.h - 64, world.h - player.y)),
+  };
+}
+
 function unlockFromKills() {
-  let granted = null;
   GUNS.forEach((gun) => {
-    if (kills >= gun.kills && !owned[gun.id]) {
-      owned[gun.id] = true;
-      equipped = gun.id;
-      granted = gun;
-    }
+    const alreadyDropped = drops.some((drop) => drop.id === gun.id);
+    if (kills < gun.kills || owned[gun.id] || alreadyDropped) return;
+    const spot = farPoint();
+    drops.push({ id: gun.id, name: gun.name, x: spot.x, y: spot.y, r: 20, bob: Math.random() * Math.PI * 2 });
+    announce(`${gun.name} dropped`);
+    tone(740, 0.16, "sine", 0.045);
   });
-  if (!granted) return;
-  renderHotkeys();
-  updateHud();
-  announce(granted.name);
-  tone(740, 0.16, "sine", 0.045);
+}
+
+function collectDrops() {
+  drops = drops.filter((drop) => {
+    if (Math.hypot(drop.x - player.x, drop.y - player.y) > player.r + drop.r) return true;
+    owned[drop.id] = true;
+    equipped = drop.id;
+    announce(drop.name);
+    tone(880, 0.14, "sine", 0.05);
+    renderHotkeys();
+    updateHud();
+    return false;
+  });
 }
 
 function enterGameOver() {
   if (mode === "gameover") return;
   setMode("gameover");
   npcs = [];
+  drops = [];
   bullets = [];
   endWaves.textContent = `Waves cleared: ${Math.max(0, wave - 1)}`;
   endPoints.textContent = `Points: ${points}`;
@@ -588,6 +615,7 @@ function updatePlaying(dt) {
     player.y += (my / len) * player.speed * dt;
   }
   clampEntity(player);
+  collectDrops();
   player.cooldown = Math.max(0, player.cooldown - dt);
   player.hurt = Math.max(0, player.hurt - dt);
   if (mouse.down && player.cooldown <= 0 && player.hp > 0) shoot();
@@ -691,6 +719,9 @@ function updateJuice(dt) {
     banner.life -= dt;
     if (banner.life <= 0) banner = null;
   }
+  drops.forEach((drop) => {
+    drop.bob += dt * 3;
+  });
   if (shake > 0) shake = Math.max(0, shake - dt * 36);
 }
 
@@ -770,6 +801,31 @@ function traceNpc(npc) {
   else ctx.arc(-3, 0, npc.r * 0.72, 0, Math.PI * 2);
 }
 
+function drawDrops() {
+  drops.forEach((drop) => {
+    const pulse = 1 + Math.sin(drop.bob) * 0.12;
+    ctx.save();
+    ctx.translate(drop.x, drop.y);
+    ctx.strokeStyle = "rgba(255, 225, 74, 0.9)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 26 * pulse, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.fillStyle = "#ffe14a";
+    ctx.beginPath();
+    ctx.moveTo(11, 0);
+    ctx.lineTo(-7, 8);
+    ctx.lineTo(-7, -8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    ctx.fillStyle = "#ffe14a";
+    ctx.font = '700 14px "Avenir Next", "Segoe UI", sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillText(drop.name, drop.x, drop.y - 36);
+  });
+}
+
 function drawPlayer() {
   ctx.save();
   ctx.translate(player.x, player.y);
@@ -841,6 +897,7 @@ function draw() {
   });
 
   npcs.forEach(drawNpc);
+  drawDrops();
   drawPlayer();
 
   ctx.fillStyle = "#f4f7fb";
