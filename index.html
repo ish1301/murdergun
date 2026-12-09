@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Murdergun</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body data-mode="menu">
+  <div id="app">
+    <canvas id="view"></canvas>
+
+    <header id="hud" hidden>
+      <div class="hud-block">
+        <div class="label">Health</div>
+        <div class="bar" aria-hidden="true"><span id="hp-fill"></span></div>
+        <div id="gun-name" class="gun-name">Pistol</div>
+      </div>
+      <div class="hud-block center">
+        <div class="label">Wave</div>
+        <div id="wave" class="value">1</div>
+      </div>
+      <div class="hud-block right">
+        <div class="label">Points</div>
+        <div id="points" class="value">0</div>
+      </div>
+    </header>
+
+    <footer id="hotkeys" hidden></footer>
+
+    <div id="countdown" hidden>
+      <div id="count-num">3</div>
+      <div id="count-label">Wave 1</div>
+    </div>
+
+    <section id="menu" class="overlay">
+      <div class="sheet">
+        <p class="eyebrow">Arena</p>
+        <h1>Murdergun</h1>
+        <p class="lede">Waves keep coming. Kills hand you the next gun.</p>
+        <div class="look-block">
+          <h2>Your look</h2>
+          <div id="menu-look"></div>
+        </div>
+        <p class="controls">WASD move · mouse aim · hold click to shoot · 1–5 swap guns</p>
+        <button id="start" class="primary" type="button">Start run</button>
+      </div>
+    </section>
+
+    <section id="shop" class="overlay" hidden>
+      <div class="sheet sheet-wide">
+        <p class="eyebrow">Between waves</p>
+        <h2 id="shop-title">Wave 1 clear</h2>
+        <p id="shop-points" class="lede">0 points</p>
+        <div id="gun-list" class="guns"></div>
+        <div class="look-block">
+          <h2>Your look</h2>
+          <div id="shop-look"></div>
+        </div>
+        <button id="next-wave" class="primary" type="button">Next wave</button>
+      </div>
+    </section>
+
+    <section id="gameover" class="overlay" hidden>
+      <div class="sheet">
+        <p class="eyebrow">Run over</p>
+        <h2>Down</h2>
+        <p id="end-waves" class="lede">Waves cleared: 0</p>
+        <p id="end-points" class="lede">Points: 0</p>
+        <button id="restart" class="primary" type="button">Back to menu</button>
+      </div>
+    </section>
+  </div>
+  <script src="game.js"></script>
+</body>
+</html>
