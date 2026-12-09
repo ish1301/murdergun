@@ -130,6 +130,25 @@ body[data-mode="countdown"] canvas { cursor: crosshair; }
   color: #d7f6ff;
 }
 
+.key.deny {
+  border-color: var(--danger);
+  color: var(--danger);
+  animation: key-shake 0.28s ease;
+}
+
+@keyframes key-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+.best {
+  margin: 0 0 16px;
+  color: var(--warn);
+  font-size: 14px;
+  font-weight: 650;
+}
+
 #countdown {
   position: absolute;
   inset: 0;

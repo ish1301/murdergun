@@ -13,6 +13,7 @@ const COLORS = [
 
 const SHAPES = ["wedge", "diamond", "arrow"];
 const LOOK_KEY = "murdergun-look";
+const BEST_KEY = "murdergun-best";
 
 const GUNS = [
   { id: "pistol", name: "Pistol", kills: 0, damage: 20, rate: 4, speed: 740, life: 0.9, pellets: 1, spread: 0, radius: 4 },
@@ -33,6 +34,8 @@ const NPC_TYPES = {
   dasher: { hp: 20, speed: 72, dash: 330, dashTime: 0.28, dashEvery: 1.45, radius: 13, points: 20, touch: 10, color: "#f0b429" },
   brute: { hp: 80, speed: 50, radius: 26, points: 40, touch: 18, color: "#b388ff" },
   gunner: { hp: 40, speed: 88, radius: 15, points: 50, touch: 8, range: 250, shootEvery: 1.5, bulletSpeed: 340, bulletDamage: 12, color: "#5ec8ff" },
+  splitter: { hp: 46, speed: 62, radius: 18, points: 30, touch: 14, color: "#ff8a3d" },
+  mite: { hp: 14, speed: 168, radius: 9, points: 10, touch: 8, color: "#ffb07a" },
 };
 
 const canvas = document.getElementById("view");
@@ -54,6 +57,7 @@ const shopPoints = document.getElementById("shop-points");
 const gunList = document.getElementById("gun-list");
 const endWaves = document.getElementById("end-waves");
 const endPoints = document.getElementById("end-points");
+const bestRunEl = document.getElementById("best-run");
 
 const world = { w: window.innerWidth, h: window.innerHeight };
 const keys = new Set();
@@ -69,9 +73,11 @@ let banner = null;
 let owned = { pistol: true };
 let ownedPowers = {};
 let powerCd = { blink: 0, nova: 0, aegis: 0 };
+let powerFlash = { blink: 0, nova: 0, aegis: 0 };
 let equipped = "pistol";
 let npcs = [];
 let drops = [];
+let rocks = [];
 let bullets = [];
 let particles = [];
 let floaters = [];
@@ -174,12 +180,41 @@ function renderHotkeys() {
 }
 
 function paintPowerKeys() {
+  const now = performance.now();
   hotkeys.querySelectorAll("[data-power]").forEach((el) => {
     const id = el.dataset.power;
     const have = !!ownedPowers[id];
     const ready = have && powerCd[id] <= 0;
-    el.className = "key power" + (have ? " on" : "") + (ready ? " ready" : "");
+    const deny = now - powerFlash[id] < 320;
+    const next = "key power" + (have ? " on" : "") + (ready ? " ready" : "") + (deny ? " deny" : "");
+    if (el.className !== next) el.className = next;
   });
+}
+
+function loadBest() {
+  try {
+    const data = JSON.parse(localStorage.getItem(BEST_KEY) || "");
+    if (!data || !Number.isFinite(data.wave)) return null;
+    return { wave: data.wave, points: Number.isFinite(data.points) ? data.points : 0 };
+  } catch {
+    return null;
+  }
+}
+
+function rememberRun() {
+  const prev = loadBest();
+  const better = !prev || wave > prev.wave || (wave === prev.wave && points > prev.points);
+  if (better) localStorage.setItem(BEST_KEY, JSON.stringify({ wave, points }));
+}
+
+function renderBest() {
+  const best = loadBest();
+  if (!best) {
+    bestRunEl.hidden = true;
+    return;
+  }
+  bestRunEl.hidden = false;
+  bestRunEl.textContent = `Best run · wave ${best.wave} · ${best.points} points`;
 }
 
 function paintShapeIcon(surface, shape) {
@@ -305,10 +340,12 @@ function showMenu() {
   setMode("menu");
   npcs = [];
   drops = [];
+  rocks = [];
   bullets = [];
   particles = [];
   floaters = [];
   showOnly(menuEl);
+  renderBest();
   renderAllLooks();
 }
 
@@ -321,6 +358,7 @@ function startRun() {
   owned = { pistol: true };
   ownedPowers = {};
   powerCd = { blink: 0, nova: 0, aegis: 0 };
+  powerFlash = { blink: 0, nova: 0, aegis: 0 };
   equipped = "pistol";
   player.hp = player.maxHp;
   player.hurt = 0;
@@ -334,6 +372,7 @@ function startRun() {
   floaters = [];
   player.x = world.w / 2;
   player.y = world.h / 2;
+  placeRocks();
   startCountdown();
 }
 
@@ -371,7 +410,8 @@ function farPoint() {
     const y = 64 + Math.random() * (world.h - 128);
     const clearOfPlayer = Math.hypot(x - player.x, y - player.y) >= minDist;
     const clearOfDrops = drops.every((drop) => Math.hypot(x - drop.x, y - drop.y) > 80);
-    if (clearOfPlayer && clearOfDrops) return { x, y };
+    const clearOfRocks = rocks.every((rock) => Math.hypot(x - rock.x, y - rock.y) > rock.r + 36);
+    if (clearOfPlayer && clearOfDrops && clearOfRocks) return { x, y };
   }
   return {
     x: Math.max(64, Math.min(world.w - 64, world.w - player.x)),
@@ -406,6 +446,16 @@ function unlockFromKills() {
 function collectDrops() {
   drops = drops.filter((drop) => {
     if (Math.hypot(drop.x - player.x, drop.y - player.y) > player.r + drop.r) return true;
+    if (drop.kind === "repair") {
+      if (player.hp >= player.maxHp) return true;
+      const healed = Math.min(40, player.maxHp - player.hp);
+      player.hp += healed;
+      announce(`+${healed} health`);
+      burst(player.x, player.y, "#5dffa8");
+      tone(640, 0.12, "sine", 0.05);
+      updateHud();
+      return false;
+    }
     if (drop.kind === "power") {
       ownedPowers[drop.id] = true;
       announce(drop.name);
@@ -431,6 +481,7 @@ function enterGameOver() {
   bullets = [];
   endWaves.textContent = `Waves cleared: ${Math.max(0, wave - 1)}`;
   endPoints.textContent = `Points: ${points}`;
+  rememberRun();
   showOnly(gameoverEl);
 }
 
@@ -446,21 +497,26 @@ function edgePoint() {
 function spawnPoint() {
   for (let attempt = 0; attempt < 12; attempt += 1) {
     const point = edgePoint();
-    if (Math.hypot(point.x - player.x, point.y - player.y) > 180) return point;
+    const clear = rocks.every((rock) => Math.hypot(point.x - rock.x, point.y - rock.y) > rock.r + 24);
+    if (Math.hypot(point.x - player.x, point.y - player.y) > 180 && clear) return point;
   }
   return edgePoint();
 }
 
-function pickType(waveNumber, gunners) {
+function pickType(waveNumber, gunners, splitters) {
   const pool = ["drifter"];
   if (waveNumber >= 2) pool.push("dasher", "dasher");
   if (waveNumber >= 3) pool.push("brute");
   if (waveNumber >= 4) pool.push("gunner", "gunner");
+  if (waveNumber >= 5) pool.push("splitter");
   if (waveNumber >= 6) pool.push("brute", "gunner");
+  if (waveNumber >= 7) pool.push("splitter");
   if (waveNumber >= 8) pool.push("gunner");
   let type = pool[Math.floor(Math.random() * pool.length)];
   const cap = waveNumber < 6 ? 2 : waveNumber < 9 ? 4 : 8;
   if (type === "gunner" && gunners >= cap) type = waveNumber >= 3 ? "brute" : "drifter";
+  const splitterCap = waveNumber < 7 ? 1 : waveNumber < 10 ? 2 : 3;
+  if (type === "splitter" && splitters >= splitterCap) type = "drifter";
   return type;
 }
 
@@ -491,11 +547,74 @@ function spawnWave(waveNumber) {
   const count = 4 + waveNumber * 2;
   npcs = [];
   let gunners = 0;
+  let splitters = 0;
   for (let i = 0; i < count; i += 1) {
-    const type = pickType(waveNumber, gunners);
+    const type = pickType(waveNumber, gunners, splitters);
     if (type === "gunner") gunners += 1;
+    if (type === "splitter") splitters += 1;
     npcs.push(makeNpc(type));
   }
+}
+
+function placeRocks() {
+  rocks = [];
+  for (let i = 0; i < 5; i += 1) {
+    for (let attempt = 0; attempt < 30; attempt += 1) {
+      const r = 26 + Math.random() * 16;
+      const x = 90 + Math.random() * (world.w - 180);
+      const y = 90 + Math.random() * (world.h - 180);
+      const fromPlayer = Math.hypot(x - player.x, y - player.y);
+      const clear = rocks.every((rock) => Math.hypot(x - rock.x, y - rock.y) > rock.r + r + 80);
+      if (fromPlayer < 190 || !clear) continue;
+      const verts = [];
+      const count = 8;
+      for (let v = 0; v < count; v += 1) {
+        const angle = (v / count) * Math.PI * 2;
+        const rad = r * (0.72 + Math.random() * 0.36);
+        verts.push([Math.cos(angle) * rad, Math.sin(angle) * rad]);
+      }
+      rocks.push({ x, y, r, verts });
+      break;
+    }
+  }
+}
+
+function dropRepair() {
+  if (wave % 3 !== 0 || drops.some((drop) => drop.kind === "repair")) return false;
+  const spot = farPoint();
+  drops.push({
+    id: "repair",
+    name: "Repair",
+    kind: "repair",
+    color: "#5dffa8",
+    x: spot.x,
+    y: spot.y,
+    r: 20,
+    bob: Math.random() * Math.PI * 2,
+  });
+  return true;
+}
+
+function pushOutOfRocks(entity) {
+  rocks.forEach((rock) => {
+    let dx = entity.x - rock.x;
+    let dy = entity.y - rock.y;
+    let dist = Math.hypot(dx, dy);
+    const min = entity.r + rock.r * 0.82;
+    if (dist === 0) {
+      dx = 1;
+      dy = 0;
+      dist = 1;
+    }
+    if (dist < min) {
+      entity.x = rock.x + (dx / dist) * min;
+      entity.y = rock.y + (dy / dist) * min;
+    }
+  });
+}
+
+function bulletHitsRock(bullet) {
+  return rocks.some((rock) => Math.hypot(bullet.x - rock.x, bullet.y - rock.y) < bullet.r + rock.r * 0.78);
 }
 
 function shoot() {
@@ -568,6 +687,20 @@ function rewardKill(npc) {
   tone(620, 0.08, "sine", 0.03);
   unlockFromKills();
   updateHud();
+  if (npc.type === "splitter") splitNpc(npc);
+}
+
+function splitNpc(npc) {
+  const aim = Math.atan2(player.y - npc.y, player.x - npc.x);
+  [-1, 1].forEach((side) => {
+    const angle = aim + side * 1.05;
+    const mite = makeNpc("mite");
+    mite.x = npc.x + Math.cos(angle) * 26;
+    mite.y = npc.y + Math.sin(angle) * 26;
+    clampEntity(mite);
+    pushOutOfRocks(mite);
+    npcs.push(mite);
+  });
 }
 
 function moveAxes() {
@@ -633,7 +766,12 @@ function castAegis() {
 }
 
 function tryPower(id) {
-  if (mode !== "playing" || !ownedPowers[id] || powerCd[id] > 0) return;
+  if (mode !== "playing") return;
+  if (!ownedPowers[id] || powerCd[id] > 0) {
+    powerFlash[id] = performance.now();
+    paintPowerKeys();
+    return;
+  }
   const power = POWERS.find((item) => item.id === id);
   powerCd[id] = power.cooldown;
   if (id === "blink") castBlink();
@@ -658,6 +796,7 @@ function hurt(amount, px, py) {
   const len = Math.hypot(px, py) || 1;
   player.x += (px / len) * 22;
   player.y += (py / len) * 22;
+  pushOutOfRocks(player);
   clampEntity(player);
   tone(78, 0.14, "sawtooth", 0.04);
   updateHud();
@@ -762,6 +901,8 @@ function updatePlaying(dt) {
     player.y += (my / len) * player.speed * dt;
   }
   clampEntity(player);
+  pushOutOfRocks(player);
+  clampEntity(player);
   paintPowerKeys();
   collectDrops();
   player.cooldown = Math.max(0, player.cooldown - dt);
@@ -772,6 +913,7 @@ function updatePlaying(dt) {
   separateNpcs();
   npcs.forEach((npc) => {
     clampEntity(npc);
+    pushOutOfRocks(npc);
     const dx = npc.x - player.x;
     const dy = npc.y - player.y;
     const dist = Math.hypot(dx, dy) || 1;
@@ -787,7 +929,7 @@ function updatePlaying(dt) {
     bullet.x += bullet.vx * dt;
     bullet.y += bullet.vy * dt;
     bullet.life -= dt;
-    if (bullet.life <= 0 || bullet.x < -40 || bullet.y < -40 || bullet.x > world.w + 40 || bullet.y > world.h + 40) {
+    if (bullet.life <= 0 || bullet.x < -40 || bullet.y < -40 || bullet.x > world.w + 40 || bullet.y > world.h + 40 || bulletHitsRock(bullet)) {
       bullet.dead = true;
     }
   });
@@ -826,7 +968,8 @@ function updatePlaying(dt) {
       clearTimer = 0.7;
       spawnWave(wave);
       updateHud();
-      if (!banner || banner.life < 0.4) announce(`Wave ${wave}`);
+      if (dropRepair()) announce(`Wave ${wave} · repair dropped`);
+      else if (!banner || banner.life < 0.4) announce(`Wave ${wave}`);
     }
   }
 }
@@ -1032,6 +1175,32 @@ function paintEnemy(context, npc, visual) {
     context.fillRect(visual * 0.28, -visual * 0.055, visual * 0.78, visual * 0.11);
     context.fillStyle = npc.flash > 0 ? "#f4f7fb" : "#243040";
     context.fillRect(visual * 0.98, -visual * 0.09, visual * 0.12, visual * 0.18);
+  } else if (npc.type === "splitter") {
+    drawShip(
+      context,
+      visual,
+      color,
+      [[0.72, 0], [0.28, -0.5], [-0.2, -0.68], [-0.78, -0.42], [-0.96, -0.16], [-0.62, 0]],
+      [[-0.72, -0.16], [-0.72, 0.16]],
+      [0.08, 0.16, 0.1],
+      false,
+    );
+    context.strokeStyle = npc.flash > 0 ? "#f4f7fb" : "rgba(40, 16, 8, 0.7)";
+    context.lineWidth = 2;
+    context.beginPath();
+    context.moveTo(visual * 0.18, -visual * 0.42);
+    context.lineTo(-visual * 0.08, visual * 0.42);
+    context.stroke();
+  } else if (npc.type === "mite") {
+    drawShip(
+      context,
+      visual,
+      color,
+      [[1.2, 0], [0.15, -0.22], [-0.55, -0.1], [-0.4, 0]],
+      [[-0.42, 0]],
+      [0.28, 0.1, 0.06],
+      true,
+    );
   } else {
     drawShip(
       context,
@@ -1111,7 +1280,7 @@ function drawDrops() {
   drops.forEach((drop) => {
     const pulse = 1 + Math.sin(drop.bob) * 0.12;
     const power = drop.kind === "power";
-    const color = power ? drop.color : "#ffe14a";
+    const color = drop.color || "#ffe14a";
     ctx.save();
     ctx.translate(drop.x, drop.y);
     ctx.strokeStyle = color;
@@ -1122,7 +1291,17 @@ function drawDrops() {
     ctx.stroke();
     ctx.globalAlpha = 1;
     if (power) drawPowerGlyph(drop);
-    else {
+    else if (drop.kind === "repair") {
+      ctx.strokeStyle = "#5dffa8";
+      ctx.lineWidth = 3;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(0, -9);
+      ctx.lineTo(0, 9);
+      ctx.moveTo(-9, 0);
+      ctx.lineTo(9, 0);
+      ctx.stroke();
+    } else {
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.moveTo(11, 0);
@@ -1150,6 +1329,54 @@ function drawShield() {
   ctx.arc(0, 0, player.r * 2.55, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
+  ctx.restore();
+}
+
+function drawRocks() {
+  if (mode !== "playing" && mode !== "countdown") return;
+  rocks.forEach((rock) => {
+    ctx.save();
+    ctx.translate(rock.x, rock.y);
+    ctx.beginPath();
+    rock.verts.forEach(([x, y], index) => {
+      if (index === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    });
+    ctx.closePath();
+    const gradient = ctx.createLinearGradient(-rock.r, -rock.r, rock.r, rock.r);
+    gradient.addColorStop(0, "#9aa6ba");
+    gradient.addColorStop(1, "#2c3444");
+    ctx.fillStyle = gradient;
+    ctx.fill();
+    ctx.strokeStyle = "rgba(0,0,0,0.5)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+  });
+}
+
+function drawDropPing() {
+  if (mode !== "playing" || drops.length === 0) return;
+  const drop = drops[drops.length - 1];
+  const dx = drop.x - world.w / 2;
+  const dy = drop.y - world.h / 2;
+  const hw = world.w / 2 - 34;
+  const hh = world.h / 2 - 34;
+  const scale = Math.max(Math.abs(dx) / hw, Math.abs(dy) / hh);
+  if (scale < 0.72) return;
+  const x = world.w / 2 + dx / scale;
+  const y = world.h / 2 + dy / scale;
+  const angle = Math.atan2(drop.y - y, drop.x - x);
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  ctx.fillStyle = drop.color || "#ffe14a";
+  ctx.beginPath();
+  ctx.moveTo(11, 0);
+  ctx.lineTo(-7, 6);
+  ctx.lineTo(-7, -6);
+  ctx.closePath();
+  ctx.fill();
   ctx.restore();
 }
 
@@ -1225,6 +1452,7 @@ function draw() {
     }
   });
 
+  drawRocks();
   npcs.forEach(drawNpc);
   drawDrops();
   drawPlayer();
@@ -1252,6 +1480,7 @@ function draw() {
   vignette.addColorStop(1, "rgba(0,0,0,0.45)");
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, world.w, world.h);
+  drawDropPing();
 
   if (banner && (mode === "playing" || mode === "countdown")) {
     ctx.globalAlpha = Math.min(1, banner.life);
